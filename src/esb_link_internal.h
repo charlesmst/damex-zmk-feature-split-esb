@@ -34,3 +34,11 @@ int esb_link_role_start(void);
  * Central: drains staged replies into the ACK FIFO, each rides the next ACK out.
  * Peripheral: no-op. */
 void esb_link_role_rx_done(void);
+
+/* Monotonic count of TX completions (success or failure). A healthy radio always
+ * produces these while packets are queued; the wedge watchdog samples it. */
+uint32_t esb_link_tx_events(void);
+
+/* Tear the radio down from any state and bring it back up with the original
+ * configuration. Queued packets are lost. */
+int esb_link_radio_recover(void);

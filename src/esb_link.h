@@ -39,6 +39,12 @@ void esb_link_send_keepalive(uint8_t state, const uint8_t *position_bitmap);
  * Role layer's live pressed-position bitmap (ESB_KEEPALIVE_BITMAP_BYTES), defined in
  * peripheral.c and read by the keepalive tick. */
 const uint8_t *esb_link_keepalive_bitmap(void);
+
+/* Peripheral only.
+ * Wedge watchdog tick, called once per keepalive window: if sends kept failing
+ * FIFO-full while the radio produced zero TX completions for several windows,
+ * the ESB state machine is stuck and the radio is reinitialized. */
+void esb_link_check_health(void);
 #endif
 
 #if defined(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)

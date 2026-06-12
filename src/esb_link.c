@@ -108,6 +108,14 @@ static FUNC_NORETURN void rx_thread_fn(void *unused_a, void *unused_b, void *unu
     }
 }
 
+/* TX completions (success or failure) observed by the wedge watchdog: a healthy
+ * radio always produces these while packets are queued. */
+static atomic_t tx_events;
+
+uint32_t esb_link_tx_events(void) {
+    return (uint32_t)atomic_get(&tx_events);
+}
+
 /* Runs in the ESB IRQ: only move bytes into queues, defer the ZMK handoff. */
 static void on_esb_event(const struct esb_evt *event) {
     switch (event->evt_id) {
@@ -136,9 +144,11 @@ static void on_esb_event(const struct esb_evt *event) {
         break;
     }
     case ESB_EVENT_TX_SUCCESS:
+        atomic_inc(&tx_events);
         hop_note_tx_success((uint8_t)event->tx_attempts);
         break;
     case ESB_EVENT_TX_FAILED: {
+        atomic_inc(&tx_events);
         /* Retransmits exhausted: drop the packet, flush so the TX FIFO can advance. */
         LOG_WRN("TX retransmits exhausted, flushing TX FIFO");
         int flush_error = esb_flush_tx();
@@ -199,6 +209,10 @@ static int esb_link_radio_setup(void) {
     return esb_link_role_start();
 }
 
+/* Kept for esb_link_radio_recover: the wedge watchdog reinitializes with the
+ * same configuration the link came up with. */
+static struct esb_config link_config;
+
 int esb_link_init(esb_link_rx_callback_t callback) {
     rx_callback = callback;
     k_thread_create(&rx_thread, rx_thread_stack, K_THREAD_STACK_SIZEOF(rx_thread_stack),
@@ -211,21 +225,21 @@ int esb_link_init(esb_link_rx_callback_t callback) {
         return error;
     }
 
-    struct esb_config config = ESB_DEFAULT_CONFIG;
-    config.protocol = ESB_PROTOCOL_ESB_DPL;
-    config.mode = ESB_LINK_ROLE_MODE;
-    config.event_handler = on_esb_event;
-    config.bitrate = esb_bitrate_from_kbps(bitrate_kbps);
-    config.crc = esb_crc_from_bits(crc_bits);
-    config.retransmit_count = retransmit_count;
-    config.retransmit_delay = retransmit_delay_us;
+    link_config = (struct esb_config)ESB_DEFAULT_CONFIG;
+    link_config.protocol = ESB_PROTOCOL_ESB_DPL;
+    link_config.mode = ESB_LINK_ROLE_MODE;
+    link_config.event_handler = on_esb_event;
+    link_config.bitrate = esb_bitrate_from_kbps(bitrate_kbps);
+    link_config.crc = esb_crc_from_bits(crc_bits);
+    link_config.retransmit_count = retransmit_count;
+    link_config.retransmit_delay = retransmit_delay_us;
     /* Per-packet ACK is controlled by event_wants_ack() in peripheral.c.
      * The reverse channel rides the ACKs that the peripheral does request. */
-    config.selective_auto_ack = true;
-    config.tx_mode = ESB_TXMODE_AUTO;
-    config.use_fast_ramp_up = use_fast_ramp_up;
+    link_config.selective_auto_ack = true;
+    link_config.tx_mode = ESB_TXMODE_AUTO;
+    link_config.use_fast_ramp_up = use_fast_ramp_up;
 
-    error = esb_init(&config);
+    error = esb_init(&link_config);
     if (error) {
         LOG_ERR("esb_init failed (%d)", error);
         return error;
@@ -237,6 +251,19 @@ int esb_link_init(esb_link_rx_callback_t callback) {
     }
     hop_start();
     return 0;
+}
+
+/* Full radio teardown and re-init, for when the ESB state machine wedges
+ * (TX FIFO pinned full, no completion events). esb_disable() forces the radio
+ * off from any state; queued packets are lost, which the wedge already lost. */
+int esb_link_radio_recover(void) {
+    esb_disable();
+    int error = esb_init(&link_config);
+    if (error) {
+        LOG_ERR("esb_init during recovery failed (%d)", error);
+        return error;
+    }
+    return esb_link_radio_setup();
 }
 
 int esb_link_set_enabled(bool enabled) {

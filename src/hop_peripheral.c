@@ -47,13 +47,16 @@ static void keepalive_work_fn(struct k_work *work) {
             uint8_t penalty = hop_policy_attempts_penalty(attempts, HOP_POLICY_GOOD_TX_ATTEMPTS);
             if (hop_policy_should_hop(&bad_windows, penalty, hop_threshold)) {
                 hop_index = hop_policy_index_next(hop_index, HOP_COUNT);
-                apply_hop_channel();
             }
         }
+        /* Unconditional: also retries a retune that apply_hop_channel deferred
+         * because the radio stayed busy through its retry budget. */
+        apply_hop_channel();
     }
     bool active = atomic_set(&data_sent_since_tick, 0) != 0;
     esb_link_send_keepalive(active ? ESB_KEEPALIVE_ACTIVE : ESB_KEEPALIVE_IDLE,
                             esb_link_keepalive_bitmap());
+    esb_link_check_health();
     k_work_reschedule(&keepalive_work, K_MSEC(active ? hop_window_ms : idle_keepalive_ms));
 }
 
