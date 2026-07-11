@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define ESB_BEACON_TAG 0xFE
-#define ESB_BEACON_PEER_COUNT 2
+#define ESB_BEACON_PEER_COUNT 3
 
 struct esb_beacon_peer {
     uint8_t battery;
